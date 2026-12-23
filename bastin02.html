@@ -1,1 +1,302 @@
 
+
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bastion – Tower Defense</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#18221e;color:#eee;font:16px system-ui}
+header,aside{padding:12px;background:#26382e}
+button{background:#455b43;color:white;border:1px solid #a4ac87;border-radius:5px;padding:12px;margin:3px;font-weight:bold}
+button:disabled{opacity:.4}
+main{display:flex;gap:8px}
+canvas{width:78%;height:auto;align-self:flex-start;object-fit:contain;touch-action:none}
+aside{flex:1}
+small{color:#c6c9b0}
+@media(max-width:700px){main{display:block}canvas{width:100%}}
+</style>
+<header><b>BASTION • GRAFIK 0.2</b>　<span id="stats"></span></header>
+<main>
+<canvas id="c" width="960" height="540"></canvas>
+<aside>
+<div id="menu"></div>
+<button onclick="start()">Welle starten</button>
+<button onclick="speed=speed===1?2:1;this.textContent='Tempo ×'+speed">Tempo ×1</button>
+<button onclick="reset()">Mission neu</button>
+<hr>
+<div id="shop"></div>
+<small>Tippe auf einen Bauplatz zum Bauen oder auf einen Turm zum Verbessern.</small>
+</aside>
+</main>
+<script>
+const c=document.querySelector('canvas'),g=c.getContext('2d');
+let save={credits:0,unlocked:1,owned:[0,1,2,3,4]};
+const types=[
+['MG',80,18,80,.25],
+['Kanone',140,85,120,.9],
+['Rakete',210,125,180,1.3],
+['Sniper',260,160,260,1.6],
+['Slow',160,0,100,1]
+];
+let level=1,coins,hp,wave,enemies,towers,shots,active,spawn,clock,selected=0,speed=1,done=false;
+let path,spots;
+function radius(t){
+return types[t.k][3]*(1+.15*(t.l-1))
+}
+function persist(){
+try{localStorage.bastion=JSON.stringify(save)}catch(e){}
+}
+function reset(){
+coins=1200;hp=20;wave=0;
+enemies=[];towers=[];shots=[];
+active=false;spawn=0;clock=0;done=false;
+path=level%2?[[0,120],[280,120],[280,360],[650,360],[650,190],[960,190]]:[[0,390],[180,390],[180,150],[540,150],[540,410],[800,410],[800,100],[960,100]];
+spots=level%2?[[130,65],[190,190],[350,210],[210,300],[390,300],[520,420],[590,270],[730,270],[820,125]]:[[100,320],[250,300],[110,210],[300,90],[400,220],[610,240],[470,350],[700,340],[870,260]];
+function dist(x,y,a,b){
+let dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy)));
+return Math.hypot(x-a[0]-t*dx,y-a[1]-t*dy)
+}
+spots=[];
+for(let y=48;y<520;y+=74)
+for(let x=48;x<940;x+=76){
+let d=Math.min(...path.slice(1).map((b,i)=>dist(x,y,path[i],b)));
+if(d>65&&d<220)spots.push([x,y])
+}
+ui()
+}
+function ui(){
+document.querySelector('#menu').innerHTML=types.map((t,i)=>'<button '+(!save.owned.includes(i)?'disabled':'')+' onclick="selected='+i+';ui()">'+(selected===i?'▶ ':'')+t[0]+' '+t[1]+'</button>').join('');
+document.querySelector('#shop').innerHTML='<b>Forschung • '+save.credits+' Marken</b><br>'+types.slice(1).map((t,j)=>'<button '+(save.owned.includes(j+1)||save.credits<(j+1)*60?'disabled':'')+' onclick="buy('+(j+1)+')">'+t[0]+' freischalten ('+(j+1)*60+')</button>').join('')+'<hr><b>Testmission</b><br>'+[1].map(i=>'<button '+(i>save.unlocked?'disabled':'')+' onclick="level='+i+';reset()">'+i+'</button>').join('')
+}
+function buy(i){
+if(save.credits>=i*60&&!save.owned.includes(i)){
+save.credits-=i*60;
+save.owned.push(i);
+persist();ui()
+}}
+function start(){
+if(active||done)return;
+wave++;active=true;spawn=7+wave*3;clock=0
+}
+c.onclick=e=>{
+let r=c.getBoundingClientRect(),x=(e.clientX-r.left)*960/r.width,y=(e.clientY-r.top)*540/r.height;
+let i=spots.findIndex(p=>Math.hypot(x-p[0],y-p[1])<32);
+if(i<0||done)return;
+let t=towers.find(t=>t.i===i);
+if(t){
+let cost=Math.round(types[t.k][1]*.65*t.l);
+if(coins>=cost&&t.l<5){coins-=cost;t.l++}
+}else if(coins>=types[selected][1]&&save.owned.includes(selected)){
+coins-=types[selected][1];
+towers.push({i,k:selected,l:1,cd:0,a:0})
+}};
+function update(dt){
+if(done)return;
+if(active){
+clock-=dt;
+if(spawn>0&&clock<=0){
+let kind=wave===8&&spawn===1?5:(spawn+wave)%Math.min(5,1+Math.floor(wave/2));
+let h=[100,70,250,450,1200,5000][kind];
+enemies.push({x:path[0][0],y:path[0][1],n:1,h,m:h,v:[48,85,36,65,30,22][kind],kind});
+spawn--;clock=.65
+}
+for(let e of enemies){
+let p=path[e.n];
+if(!p)continue;
+let d=Math.hypot(p[0]-e.x,p[1]-e.y),s=e.v*dt*(towers.some(t=>t.k===4&&Math.hypot(e.x-spots[t.i][0],e.y-spots[t.i][1])<radius(t))?Math.max(.25,.55-.07*(Math.max(...towers.filter(t=>t.k===4&&Math.hypot(e.x-spots[t.i][0],e.y-spots[t.i][1])<radius(t)).map(t=>t.l))-1)):1);
+if(d<=s){
+e.x=p[0];e.y=p[1];e.n++;
+if(e.n===path.length){e.h=0;hp--}
+}else{
+e.x+=(p[0]-e.x)*s/d;
+e.y+=(p[1]-e.y)*s/d
+}}}
+for(let t of towers){
+if(t.k===4)continue;
+t.cd-=dt;
+let p=spots[t.i],k=types[t.k],e=enemies.find(e=>e.h>0&&Math.hypot(e.x-p[0],e.y-p[1])<radius(t));
+if(e){
+t.a=Math.atan2(e.y-p[1],e.x-p[0]);
+if(t.cd<=0){
+t.cd=k[4]/(1+.18*(t.l-1));
+let damage=k[2]*(1+.4*(t.l-1));
+let hit=q=>{
+if(q.h<=0)return;
+let mult=[[1,1,.75,.4,.15,.25],[1,1,1,1.3,.9,1],[.85,.85,1,1.4,1.6,1.3],[1.3,1.3,1.2,.85,.55,.7]][t.k][q.kind];
+q.h-=damage*mult;
+if(q.h<=0)coins+=18+q.kind*10
+};
+hit(e);
+if(t.k===2)enemies.filter(q=>q!==e&&Math.hypot(q.x-e.x,q.y-e.y)<45+8*t.l).forEach(hit);
+if(t.k===3){
+let ux=Math.cos(t.a),uy=Math.sin(t.a);
+enemies.filter(q=>q!==e&&q.kind<3&&Math.abs((q.x-p[0])*uy-(q.y-p[1])*ux)<12&&((q.x-e.x)*ux+(q.y-e.y)*uy)>0&&Math.hypot(q.x-p[0],q.y-p[1])<radius(t)).slice(0,t.l+1).forEach(hit)
+}
+shots.push({x:p[0],y:p[1],ex:e.x,ey:e.y,life:.15})
+}}}
+enemies=enemies.filter(e=>e.h>0);
+shots=shots.filter(s=>(s.life-=dt)>0);
+if(hp<=0){done=true;active=false}
+else if(active&&!spawn&&!enemies.length){
+active=false;coins+=45;
+if(wave===8){
+done=true;save.credits+=60;
+save.unlocked=Math.max(save.unlocked,Math.min(5,level+1));
+persist();ui()
+}}}
+function draw(){
+function oval(x,y,rx,ry,color){
+g.fillStyle=color;
+g.beginPath();
+g.ellipse(x,y,rx,ry,0,0,Math.PI*2);
+g.fill()
+}
+function box(x,y,w,h,color){
+g.fillStyle=color;
+g.fillRect(x,y,w,h)
+}
+let bg=g.createLinearGradient(0,0,960,540);
+bg.addColorStop(0,'#9ca86a');
+bg.addColorStop(1,'#506740');
+g.fillStyle=bg;
+g.fillRect(0,0,960,540);
+for(let i=0;i<420;i++){
+let x=(i*137+19)%960,y=(i*83+41)%540;
+oval(x,y,3+i%12,2+i%4,i%2?'#52683b55':'#d1c58b44')
+}
+g.lineJoin='round';
+g.lineCap='round';
+for(let [w,col] of [[88,'#3c4939'],[80,'#b3a17a'],[62,'#6b6c61'],[2,'#d8c9a0']]){
+g.strokeStyle=col;
+g.lineWidth=w;
+g.setLineDash(w===2?[14,16]:[]);
+g.beginPath();
+path.forEach((p,i)=>i?g.lineTo(...p):g.moveTo(...p));
+g.stroke()
+}
+g.setLineDash([]);
+for(let j=0;j<95;j++){
+let x=(j*173+13)%960,y=(j*97+23)%540;
+if(spots.some(p=>Math.hypot(x-p[0],y-p[1])<32)||path.slice(1).some((b,i)=>{
+let a=path[i],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy)));
+return Math.hypot(x-a[0]-t*dx,y-a[1]-t*dy)<55
+}))continue;
+oval(x+9,y+8,17,9,'#26352666');
+box(x-3,y-5,6,15,'#65523a');
+oval(x,y-8,13,16,'#304c32');
+oval(x-4,y-12,10,12,'#65824a');
+oval(x-7,y-17,5,6,'#91a65b')
+}
+for(let t of towers){
+let [x,y]=spots[t.i];
+g.fillStyle=t.k===4?'#6ad9ff20':'#e8d57b12';
+g.strokeStyle=t.k===4?'#6ad9ff99':'#e8d57b65';
+g.lineWidth=1;
+g.beginPath();
+g.arc(x,y,radius(t),0,7);
+g.fill();g.stroke()
+}
+for(let [x,y] of spots){
+oval(x+4,y+6,23,17,'#29382d66');
+box(x-19,y-15,38,30,'#817b61');
+box(x-17,y-18,34,30,'#b4ac89');
+g.strokeStyle='#e0d4a1';
+g.strokeRect(x-15,y-16,30,26);
+g.fillStyle='#686b50';
+g.font='20px sans-serif';
+g.fillText('+',x-6,y+4)
+}
+for(let t of towers){
+let [x,y]=spots[t.i];
+oval(x+7,y+8,25,19,'#26312488');
+for(let i=0;i<5;i++){
+oval(x-19+i*9,y+14,5,4,'#665c42');
+oval(x-20+i*9,y+12,5,3,'#c7b48a')
+}
+g.save();
+g.translate(x,y);
+box(-17,-13,34,27,'#414c3e');
+box(-15,-17,30,26,'#92977b');
+g.rotate(t.a);
+let col=['#9ba47b','#78836b','#ad895a','#b8b6a0','#559fbd'][t.k];
+oval(0,2,15,13,'#344337');
+if(t.k!==4){
+box(0,-5,t.k===3?43:32,10,'#28352e');
+box(0,-5,t.k===3?43:32,3,'#a0aa8c');
+if(t.k===2){
+box(1,7,27,7,'#514b3c');
+box(1,-14,27,7,'#514b3c')
+}}
+oval(0,-2,12,10,col);
+oval(-3,-5,7,4,'#d4d6ad88');
+if(t.k===4){
+g.strokeStyle='#a8f1ff';
+g.lineWidth=3;
+g.beginPath();
+g.arc(0,-2,8,0,7);
+g.stroke()
+}
+g.restore();
+g.font='bold 11px sans-serif';
+g.fillStyle='#17241d';
+g.fillRect(x-23,y+21,46,14);
+g.fillStyle='#fff';
+g.textAlign='center';
+g.fillText(types[t.k][0]+' '+t.l,x,y+32);
+g.textAlign='left'
+}
+for(let e of enemies){
+oval(e.x+5,e.y+6,e.kind<3?9:23,8,'#26312488');
+g.save();
+g.translate(e.x,e.y);
+let p=path[e.n];
+if(p)g.rotate(Math.atan2(p[1]-e.y,p[0]-e.x));
+if(e.kind<3){
+oval(0,0,7,5,'#4c5239');
+oval(3,-2,5,5,'#b7ad79');
+box(0,4,10,3,'#343b2b')
+}else{
+let w=e.kind===5?44:30;
+box(-w/2,-13,w,6,'#30342d');
+box(-w/2,7,w,6,'#30342d');
+box(-w/2+2,-9,w-4,18,'#80734e');
+box(-w/2+3,-9,w-6,4,'#b6a575');
+oval(0,0,10,8,'#4f5940');
+box(0,-2,20,4,'#333c30')
+}
+g.restore();
+box(e.x-15,e.y-20,30,4,'#30342d');
+box(e.x-15,e.y-20,30*e.h/e.m,4,'#c9e879')
+}
+for(let s of shots){
+g.strokeStyle='#ffce64';
+g.lineWidth=3;
+g.beginPath();
+g.moveTo(s.x,s.y);
+g.lineTo(s.ex,s.ey);
+g.stroke();
+oval(s.ex,s.ey,8*s.life/.15,8*s.life/.15,'#ffd07a88')
+}
+if(done){
+box(0,0,960,540,'#000a');
+g.fillStyle='white';
+g.font='bold 38px sans-serif';
+g.textAlign='center';
+g.fillText(hp>0?'MISSION ERFÜLLT':'BASIS VERLOREN',480,270);
+g.textAlign='left'
+}
+document.querySelector('#stats').textContent='Mission '+level+' | Geld '+coins+' | Basis '+hp+' | Welle '+wave+'/8'
+}
+let last=performance.now();
+function loop(n){
+update(Math.min(.05,(n-last)/1000)*speed);
+last=n;
+draw();
+requestAnimationFrame(loop)
+}
+reset();
+requestAnimationFrame(loop);
+</script>
+</html>
